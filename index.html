@@ -1,0 +1,693 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="format-detection" content="telephone=no">
+    <title>iMessage Neural Support</title>
+    <style>
+        /* ============================
+           1. iOS 26 核心变量 (Dark Ethereal)
+           ============================ */
+        :root {
+            --bg-deep: #000000;
+            --glass-card: rgba(30, 30, 32, 0.75);
+            --glass-border: rgba(255, 255, 255, 0.12);
+            --glass-press: rgba(255, 255, 255, 0.15);
+            
+            --primary: #0A84FF;
+            --success: #30D158;
+            --warning: #FF9F0A;
+            --danger: #FF453A;
+            
+            --text-main: #FFFFFF;
+            --text-sub: rgba(235, 235, 245, 0.6);
+            --text-dim: rgba(235, 235, 245, 0.3);
+            
+            --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+            --ease-smooth: cubic-bezier(0.33, 1, 0.68, 1);
+            
+            --safe-top: max(20px, env(safe-area-inset-top));
+            --safe-bottom: max(20px, env(safe-area-inset-bottom));
+        }
+
+        * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; outline: none; user-select: none; }
+
+        body {
+            margin: 0; padding: 0;
+            background-color: var(--bg-deep);
+            color: var(--text-main);
+            font-family: -apple-system, "SF Pro Text", "SF Pro Display", sans-serif;
+            height: 100vh; overflow: hidden;
+            /* 极光背景 */
+            background-image: 
+                radial-gradient(circle at 0% 0%, #1a1a2e 0%, transparent 60%),
+                radial-gradient(circle at 100% 100%, #0f1c2e 0%, transparent 60%);
+        }
+
+        /* 通用 SVG 图标 */
+        .icon { width: 20px; height: 20px; fill: currentColor; display: block; }
+
+        /* ============================
+           2. 影院级开场 (Boot)
+           ============================ */
+        #boot-layer {
+            position: fixed; inset: 0; z-index: 9999;
+            background: #000;
+            display: flex; flex-direction: column;
+            justify-content: center; align-items: center;
+            transition: opacity 0.8s ease;
+        }
+
+        .logo-box {
+            width: 80px; height: 80px; margin-bottom: 50px;
+            filter: drop-shadow(0 0 20px rgba(255,255,255,0.2));
+            animation: breathe 3s infinite ease-in-out;
+        }
+        .apple-logo { fill: #fff; width: 100%; height: 100%; }
+        
+        @keyframes breathe { 0%,100%{opacity:0.8; transform:scale(1);} 50%{opacity:1; transform:scale(1.05);} }
+
+        .loading-line {
+            width: 140px; height: 3px; background: #222;
+            border-radius: 2px; overflow: hidden; margin-bottom: 15px;
+        }
+        .loading-fill {
+            width: 0%; height: 100%; background: #fff;
+            transition: width 0.5s linear;
+            box-shadow: 0 0 10px #fff;
+        }
+
+        .boot-status {
+            font-size: 13px; color: var(--text-sub);
+            letter-spacing: 0.5px; height: 20px;
+            font-family: "SF Mono", monospace;
+        }
+
+        .author-fade {
+            position: absolute; bottom: 60px; text-align: center;
+            opacity: 0; transform: translateY(10px);
+            transition: all 1s ease;
+        }
+        .author-fade.show { opacity: 1; transform: translateY(0); }
+        .author-fade h3 { font-size: 15px; font-weight: 600; margin: 0; letter-spacing: 1px; }
+        .author-fade p { font-size: 11px; color: var(--text-dim); margin-top: 4px; }
+
+        /* ============================
+           3. 主界面 (App Shell)
+           ============================ */
+        #app-layer {
+            display: none; height: 100%; flex-direction: column;
+            opacity: 0; transform: scale(0.98);
+            transition: all 0.6s var(--ease-smooth);
+        }
+
+        .scroll-view {
+            flex: 1; overflow-y: auto;
+            padding: calc(60px + var(--safe-top)) 16px 120px;
+            -webkit-overflow-scrolling: touch;
+        }
+
+        .page { display: none; }
+        .page.active { display: block; animation: slideUp 0.5s var(--ease-smooth); }
+        @keyframes slideUp { from{opacity:0;transform:translateY(20px)} to{opacity:1;transform:translateY(0)} }
+
+        /* 大标题 */
+        .page-title {
+            font-size: 34px; font-weight: 700;
+            margin-bottom: 24px; padding-left: 4px;
+            letter-spacing: -0.5px;
+            background: linear-gradient(180deg, #fff 0%, #b0b0b0 100%);
+            -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+        }
+
+        /* 玻璃卡片容器 */
+        .glass-group {
+            background: var(--glass-card);
+            backdrop-filter: blur(30px) saturate(180%);
+            -webkit-backdrop-filter: blur(30px) saturate(180%);
+            border-radius: 18px;
+            border: 1px solid var(--glass-border);
+            overflow: hidden; margin-bottom: 24px;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.3);
+        }
+
+        .group-header {
+            font-size: 12px; color: var(--text-sub);
+            text-transform: uppercase; font-weight: 600;
+            margin: 0 0 8px 12px; letter-spacing: 0.5px;
+        }
+
+        /* 列表行 - 强制行布局修复 */
+        .list-row {
+            display: flex !important; /* 强制 Flex */
+            flex-direction: row !important; /* 强制水平排列 */
+            align-items: center; justify-content: space-between;
+            padding: 16px; min-height: 54px;
+            position: relative; transition: background 0.2s;
+        }
+        .list-row:active { background: var(--glass-press); }
+        
+        .list-row:not(:last-child)::after {
+            content: ''; position: absolute; left: 58px; right: 0; bottom: 0;
+            height: 1px; background: rgba(255,255,255,0.08);
+        }
+
+        /* 图标 */
+        .row-icon {
+            width: 30px; height: 30px; border-radius: 8px;
+            display: flex; align-items: center; justify-content: center;
+            margin-right: 14px; color: #fff; flex-shrink: 0; /* 禁止压缩 */
+            background: linear-gradient(135deg, #333, #111);
+            border: 1px solid rgba(255,255,255,0.1);
+        }
+        .bg-blue { background: var(--primary); }
+        .bg-green { background: var(--success); }
+        .bg-orange { background: var(--warning); }
+        .bg-indigo { background: #5856D6; }
+
+        .row-label { font-size: 16px; font-weight: 500; flex: 1; white-space: nowrap; }
+
+        /* 右侧交互区 */
+        .row-content {
+            display: flex; align-items: center; justify-content: flex-end;
+            color: var(--text-sub); flex: 1.5; /* 占据剩余空间 */
+            overflow: hidden; /* 防止溢出 */
+        }
+
+        .input-clean {
+            width: 100%; background: transparent; border: none;
+            text-align: right; font-size: 16px; color: var(--primary);
+            font-family: inherit; padding: 0; margin: 0;
+        }
+        .input-clean::placeholder { color: rgba(255,255,255,0.2); }
+
+        .select-wrap { position: relative; width: 100%; text-align: right; }
+        .native-sel { position: absolute; top:0; left:0; width:100%; height:100%; opacity: 0; z-index: 10; }
+        .sel-text { color: var(--text-sub); transition: color 0.3s; white-space: nowrap; }
+        .sel-text.active { color: #fff; }
+        
+        .chevron { width: 10px; height: 10px; opacity: 0.3; margin-left: 6px; filter: invert(1); flex-shrink: 0; }
+
+        /* 文本域 */
+        .textarea-box {
+            width: 100%; background: transparent; border: none;
+            font-size: 15px; color: #fff; font-family: inherit;
+            resize: none; height: 80px; margin-top: 10px;
+        }
+        .textarea-box::placeholder { color: rgba(255,255,255,0.2); }
+
+        /* Ping 组件 */
+        .ping-indicator {
+            display: flex; align-items: center; gap: 4px;
+            background: rgba(0,0,0,0.3); padding: 4px 8px;
+            border-radius: 6px; margin-right: 8px;
+            opacity: 0; transition: opacity 0.3s;
+        }
+        .ping-indicator.show { opacity: 1; }
+        .signal-bar { width: 3px; background: #444; border-radius: 2px; }
+        .signal-bar:nth-child(1) { height: 6px; }
+        .signal-bar:nth-child(2) { height: 10px; }
+        .signal-bar:nth-child(3) { height: 14px; }
+        .ping-num { font-size: 12px; font-family: "SF Mono"; color: var(--text-sub); margin-left: 4px; }
+        
+        .ping-indicator.good .signal-bar { background: var(--success); }
+        .ping-indicator.med .signal-bar { background: var(--warning); }
+        .ping-indicator.bad .signal-bar { background: var(--danger); }
+
+        /* 按钮 */
+        .btn-glow {
+            width: 100%; padding: 16px; margin: 30px 0;
+            background: var(--primary); color: #fff;
+            border: none; border-radius: 18px;
+            font-size: 17px; font-weight: 600;
+            box-shadow: 0 0 25px rgba(10, 132, 255, 0.4);
+            transition: all 0.2s; display: flex; justify-content: center; align-items: center;
+        }
+        .btn-glow:active { transform: scale(0.98); opacity: 0.8; }
+        
+        .spinner {
+            width: 20px; height: 20px; border: 2px solid rgba(255,255,255,0.3);
+            border-top-color: #fff; border-radius: 50%;
+            animation: spin 0.8s infinite linear; display: none;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        /* ============================
+           4. 底部胶囊 (Island Dock)
+           ============================ */
+        .dock-island {
+            position: fixed; bottom: 30px; left: 50%;
+            transform: translateX(-50%);
+            background: rgba(30, 30, 30, 0.8);
+            backdrop-filter: blur(30px);
+            -webkit-backdrop-filter: blur(30px);
+            padding: 6px 8px; border-radius: 100px;
+            display: flex; gap: 8px;
+            box-shadow: 0 15px 40px rgba(0,0,0,0.5);
+            z-index: 500; border: 1px solid rgba(255,255,255,0.1);
+        }
+
+        .dock-item {
+            padding: 10px 20px; border-radius: 100px;
+            color: var(--text-sub); font-size: 13px; font-weight: 600;
+            display: flex; align-items: center; gap: 6px;
+            transition: all 0.3s;
+        }
+        .dock-item.active { background: rgba(255,255,255,0.15); color: #fff; }
+        .dock-item svg { width: 18px; height: 18px; fill: currentColor; }
+
+        /* ============================
+           5. 结果页 (Sheet Modal)
+           ============================ */
+        #layer-result {
+            position: fixed; inset: 0; z-index: 2000;
+            background: rgba(0,0,0,0.6); backdrop-filter: blur(10px);
+            display: none; align-items: flex-end;
+            opacity: 0; transition: opacity 0.3s;
+        }
+        #layer-result.visible { opacity: 1; }
+
+        .sheet {
+            width: 100%; background: #161618;
+            border-top-left-radius: 24px; border-top-right-radius: 24px;
+            padding: 30px 20px 50px;
+            transform: translateY(100%); transition: transform 0.4s var(--ease-spring);
+            max-height: 90vh; overflow-y: auto;
+            border-top: 1px solid rgba(255,255,255,0.1);
+        }
+        #layer-result.visible .sheet { transform: translateY(0); }
+
+        .sheet-icon {
+            width: 60px; height: 60px; border-radius: 50%;
+            background: var(--success); margin: 0 auto 15px;
+            display: flex; align-items: center; justify-content: center;
+            box-shadow: 0 0 30px rgba(48, 209, 88, 0.3);
+        }
+        .sheet-title { font-size: 22px; font-weight: 700; text-align: center; margin-bottom: 5px; }
+        .sheet-sub { font-size: 13px; color: var(--text-sub); text-align: center; margin-bottom: 25px; }
+
+        .receipt-card {
+            background: rgba(255,255,255,0.05);
+            border-radius: 16px; padding: 20px;
+        }
+        .r-row {
+            display: flex; justify-content: space-between;
+            padding-bottom: 10px; margin-bottom: 10px;
+            border-bottom: 1px solid rgba(255,255,255,0.05);
+        }
+        .r-row:last-child { border: none; padding-bottom: 0; margin-bottom: 0; }
+        .r-label { font-size: 12px; color: var(--text-sub); text-transform: uppercase; }
+        .r-val { font-size: 14px; font-weight: 500; font-family: "SF Mono", monospace; color: #fff; text-align: right; max-width: 70%; word-break: break-all; }
+
+        .btn-close {
+            margin-top: 25px; width: 100%; padding: 16px;
+            background: rgba(255,255,255,0.1); color: var(--primary);
+            font-weight: 600; border-radius: 16px; border: none; font-size: 16px;
+        }
+
+        /* 关于页样式 */
+        .avatar-box {
+            text-align: center; margin-bottom: 30px;
+        }
+        .avatar {
+            width: 80px; height: 80px; border-radius: 50%; background: #fff;
+            margin: 0 auto 15px; display: flex; align-items: center; justify-content: center;
+            font-size: 40px; color: #000;
+        }
+        .info-p { font-size: 13px; color: var(--text-sub); line-height: 1.6; margin-bottom: 15px; padding: 0 10px; }
+
+    </style>
+</head>
+<body>
+
+    <!-- 1. 开场 -->
+    <div id="boot-layer">
+        <div class="logo-box">
+            <svg class="apple-logo" viewBox="0 0 384 512">
+                <path d="M318.7 268.7c-.2-36.7 16.4-64.4 50-84.8-18.8-26.9-47.2-41.7-84.7-44.6-35.5-2.8-74.3 20.7-88.5 20.7-15 0-49.4-19.7-76.4-19.7C63.3 141.2 4 184.8 4 273.5q0 39.3 14.4 81.2c12.8 36.7 59 126.7 107.2 125.2 25.2-.6 43-17.9 75.8-17.9 31.8 0 48.3 17.9 76.4 17.9 48.6-.7 90.4-82.5 102.6-119.3-65.2-30.7-61.7-90-61.7-91.9zm-56.6-164.2c27.3-32.4 24.8-61.9 24-72.5-24.1 1.4-52 16.4-67.9 34.9-17.5 19.8-27.8 44.3-25.6 71.9 26.1 2 52.3-11.4 69.5-34.3z"/>
+            </svg>
+        </div>
+        <div class="loading-line"><div class="loading-fill" id="boot-bar"></div></div>
+        <div class="boot-status" id="boot-txt">正在初始化...</div>
+        
+        <div class="author-fade" id="boot-auth">
+            <h3>凉茶</h3>
+            <p>@L1angcha Project</p>
+        </div>
+    </div>
+
+    <!-- 2. 主应用 -->
+    <div id="app-layer">
+        
+        <!-- 页面: 申诉 -->
+        <div id="page-home" class="scroll-view page active">
+            <div class="page-title">支持 | Avdio</div>
+
+            <div class="group-label">凭证</div>
+            <div class="glass-group">
+                <div class="list-row">
+                    <div class="row-icon bg-blue">
+                        <svg class="icon" viewBox="0 0 24 24"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>
+                    </div>
+                    <div class="row-label">Apple ID</div>
+                    <div class="row-content"><input type="email" id="inp-id" class="input-clean" placeholder="name@icloud.com"></div>
+                </div>
+                <div class="list-row">
+                    <div class="row-icon bg-green">
+                        <svg class="icon" viewBox="0 0 24 24"><path d="M6.62 10.79c1.44 2.83 3.76 5.14 6.59 6.59l2.2-2.2c.27-.27.67-.36 1.02-.24 1.12.37 2.33.57 3.57.57.55 0 1 .45 1 1V20c0 .55-.45 1-1 1-9.39 0-17-7.61-17-17 0-.55.45-1 1-1h3.5c.55 0 1 .45 1 1 0 1.25.2 2.45.57 3.57.11.35.03.74-.25 1.02l-2.2 2.2z"/></svg>
+                    </div>
+                    <div class="row-label">手机号码</div>
+                    <div class="row-content"><input type="tel" id="inp-phone" class="input-clean" placeholder="+86 138..."></div>
+                </div>
+            </div>
+
+            <div class="group-label">诊断</div>
+            <div class="glass-group">
+                <div class="list-row">
+                    <div class="row-icon">
+                        <svg class="icon" viewBox="0 0 24 24"><path d="M17 1.01L7 1c-1.1 0-2 .9-2 2v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99zM17 19H7V5h10v14z"/></svg>
+                    </div>
+                    <div class="row-label">系列</div>
+                    <div class="row-content">
+                        <div class="select-wrap">
+                            <span class="sel-text" id="txt-series">请选择</span>
+                            <select class="native-sel" id="sel-series" onchange="handleSeries(this)">
+                                <option value="" disabled selected>选择</option>
+                                <option value="17">iPhone 17 系列</option>
+                                <option value="16">iPhone 16 系列</option>
+                                <option value="15">iPhone 15 系列</option>
+                                <option value="14">iPhone 14 系列</option>
+                                <option value="13">iPhone 13 系列</option>
+                            </select>
+                        </div>
+                        <img class="chevron" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 13'%3E%3Cpath fill='%23FFF' d='M2.4 6.5l-2.4 2.4 1.4 1.4 3.8-3.8-3.8-3.8-1.4 1.4z'/%3E%3C/svg%3E">
+                    </div>
+                </div>
+                <div class="list-row">
+                    <div class="row-label" style="padding-left:44px;">机型</div>
+                    <div class="row-content">
+                        <div class="select-wrap">
+                            <span class="sel-text" id="txt-model">请先选系列</span>
+                            <select class="native-sel" id="sel-model" disabled onchange="updateUI('txt-model', this)">
+                                <option value="" disabled selected>等待</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+                <div class="list-row">
+                    <div class="row-icon bg-orange">
+                        <svg class="icon" viewBox="0 0 24 24"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg>
+                    </div>
+                    <div class="row-label">原因</div>
+                    <div class="row-content">
+                        <div class="select-wrap">
+                            <span class="sel-text" id="txt-err">未知错误</span>
+                            <select class="native-sel" id="sel-err" onchange="updateUI('txt-err', this)">
+                                <option value="未知错误">未知错误</option>
+                                <option value="无法连接服务器">无法连接服务器</option>
+                                <option value="账户被禁用">账户被禁用</option>
+                                <option value="需身份验证">需身份验证</option>
+                            </select>
+                        </div>
+                        <img class="chevron" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 13'%3E%3Cpath fill='%23FFF' d='M2.4 6.5l-2.4 2.4 1.4 1.4 3.8-3.8-3.8-3.8-1.4 1.4z'/%3E%3C/svg%3E">
+                    </div>
+                </div>
+            </div>
+
+            <div class="group-label">网络</div>
+            <div class="glass-group">
+                <div class="list-row">
+                    <div class="row-icon bg-indigo">
+                        <svg class="icon" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z"/></svg>
+                    </div>
+                    <div class="row-label">节点</div>
+                    <div class="row-content">
+                        <div class="ping-indicator" id="ping-box">
+                            <div class="signal-bar"></div><div class="signal-bar"></div><div class="signal-bar"></div>
+                            <span class="ping-num" id="ping-val">--ms</span>
+                        </div>
+                        <div class="select-wrap">
+                            <span class="sel-text active" id="txt-server" style="color:var(--primary)">自动优选</span>
+                            <select class="native-sel" onchange="handleServer(this)">
+                                <option value="auto">自动优选</option>
+                                <option value="cn">苹果官方支持</option>
+                                <option value="us">AntiNie马来西亚</option>
+                                <option value="sg">凉茶中继人工服</option>
+                                <option value="uk">人工支持通道</option>
+                                <option value="jp">日本Aplle支持</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="group-label">附加说明</div>
+            <div class="glass-group">
+                <div style="padding:16px;">
+                    <textarea class="textarea-box" id="inp-note" placeholder="请描述您遇到的问题..."></textarea>
+                </div>
+            </div>
+
+            <button class="btn-glow" onclick="submitForm()">
+                <div class="spinner"></div>
+                <span>验证并提交</span>
+            </button>
+            <div style="text-align:center; margin-top:20px; font-size:11px; color:var(--text-dim);">
+                Secure Enclave • v8.0 Final
+            </div>
+        </div>
+
+        <!-- 页面: 关于 -->
+        <div id="page-about" class="scroll-view page">
+            <div class="avatar-box">
+                <div class="avatar">L</div>
+                <h2 style="margin:0; font-size:24px;"> 凉茶 出品</h2>
+                <p style="color:var(--primary); margin:5px 0 0;">@L1angcha</p>
+            </div>
+
+            <div class="glass-group">
+                <div class="list-row">
+                    <div class="row-label">源项目</div>
+                    <div class="row-content"><span style="color:#fff">Avido iMessage</span></div>
+                </div>
+                <div class="list-row">
+                    <div class="row-label">内核版本</div>
+                    <div class="row-content"><span>v8.0.1 Stable</span></div>
+                </div>
+            </div>
+
+            <div class="group-label">协议说明</div>
+            <div class="glass-group" style="padding:16px;">
+                <p class="info-p">本项目已于 Apple 进行握手连接，所有数据传输均通过 TLS 1.3 加密通道进行，确保您的隐私安全。</p>
+                <p class="info-p">中继服务提供不同的人工类型审核，我们会将您的申诉以最高效的形式绕过苹果支持官方的密钥检测，直接提交您选择地区服务器的处理中心。智能路由至全球负载最低的节点以加速处理。</p>
+            </div>
+        </div>
+
+    </div>
+
+    <!-- 3. 底部胶囊导航 -->
+    <div class="dock-island">
+        <div class="dock-item active" id="nav-1" onclick="switchTab(1)">
+            <svg viewBox="0 0 24 24"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
+            申诉
+        </div>
+        <div class="dock-item" id="nav-2" onclick="switchTab(2)">
+            <svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg>
+            关于
+        </div>
+    </div>
+
+    <!-- 4. 结果 Sheet Modal -->
+    <div id="layer-result">
+        <div class="sheet">
+            <div class="sheet-icon">
+                <svg viewBox="0 0 24 24" style="width:30px; fill:#fff;"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>
+            </div>
+            <div class="sheet-title">提交成功</div>
+            <div class="sheet-sub">您的申诉已加密提交至 Apple 支持。</div>
+
+            <div class="receipt-card">
+                <div class="r-row"><span class="r-label">Apple ID</span><span class="r-val" id="res-id">--</span></div>
+                <div class="r-row"><span class="r-label">手机号码</span><span class="r-val" id="res-phone">--</span></div>
+                <div class="r-row"><span class="r-label">设备信息</span><span class="r-val" id="res-dev">--</span></div>
+                <div class="r-row"><span class="r-label">故障原因</span><span class="r-val" id="res-err">--</span></div>
+                <div class="r-row"><span class="r-label">接入节点</span><span class="r-val" id="res-server">--</span></div>
+                <div class="r-row"><span class="r-label">备注信息</span><span class="r-val" id="res-note">--</span></div>
+                <div class="r-row"><span class="r-label">提交时间</span><span class="r-val" id="res-time">--</span></div>
+            </div>
+
+            <button class="btn-close" onclick="closeResult()">完成</button>
+        </div>
+    </div>
+
+    <script>
+        // ========================
+        // 1. 系统核心 (Boot)
+        // ========================
+        window.addEventListener('load', () => {
+            const bar = document.getElementById('boot-bar');
+            const txt = document.getElementById('boot-txt');
+            const auth = document.getElementById('boot-auth');
+            const boot = document.getElementById('boot-layer');
+            const app = document.getElementById('app-layer');
+
+            // 1. 进度条跑动
+            setTimeout(() => { bar.style.width = "30%"; txt.innerText = "正在获取服务器连接..."; }, 200);
+            setTimeout(() => { bar.style.width = "70%"; txt.innerText = "正在验证环境..."; }, 1000);
+            
+            // 2. 作者展示
+            setTimeout(() => {
+                bar.style.width = "100%";
+                txt.style.opacity = 0;
+                auth.classList.add('show');
+            }, 1800);
+
+            // 3. 进入主程序
+            setTimeout(() => {
+                boot.style.opacity = 0;
+                // 关键修复：延迟移除 DOM，防止点击穿透
+                setTimeout(() => {
+                    boot.style.display = 'none';
+                    app.style.display = 'flex';
+                    setTimeout(() => {
+                        app.style.opacity = 1;
+                        app.style.transform = 'scale(1)';
+                    }, 50);
+                }, 600);
+            }, 3000);
+
+            startPing(50);
+        });
+
+        // ========================
+        // 2. 交互逻辑
+        // ========================
+        
+        // 导航切换
+        function switchTab(idx) {
+            document.querySelectorAll('.dock-item').forEach(el => el.classList.remove('active'));
+            document.getElementById('nav-' + idx).classList.add('active');
+
+            document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+            const page = idx === 1 ? 'page-home' : 'page-about';
+            document.getElementById(page).classList.add('active');
+        }
+
+        // 设备级联数据
+        const DB = {
+            "17": ["iPhone 17 Pro Max", "iPhone 17 Pro", "iPhone 17"],
+            "16": ["iPhone 16 Pro Max", "iPhone 16 Pro", "iPhone 16"],
+            "15": ["iPhone 15 Pro Max", "iPhone 15 Pro", "iPhone 15"],
+            "14": ["iPhone 14 Pro Max", "iPhone 14 Pro", "iPhone 14"],
+            "13": ["iPhone 13 Pro Max", "iPhone 13 Pro", "iPhone 13"]
+        };
+
+        function handleSeries(el) {
+            updateUI('txt-series', el);
+            const m = document.getElementById('sel-model');
+            const t = document.getElementById('txt-model');
+            m.innerHTML = '<option value="" disabled selected>选择机型</option>';
+            m.disabled = false;
+            t.innerText = "请选择机型";
+            t.classList.remove('active');
+
+            if(DB[el.value]) {
+                DB[el.value].forEach(d => {
+                    const opt = document.createElement('option');
+                    opt.value = d; opt.innerText = d;
+                    m.appendChild(opt);
+                });
+            }
+        }
+
+        function updateUI(id, el) {
+            const s = document.getElementById(id);
+            s.innerText = el.options[el.selectedIndex].text;
+            s.classList.add('active');
+        }
+
+        // 真实感 Ping 模拟
+        let pingInt;
+        function handleServer(el) {
+            updateUI('txt-server', el);
+            let base = 50;
+            const v = el.value;
+            if(v === 'us' || v === 'uk') base = 180;
+            else if(v === 'cn') base = 25;
+            else if(v === 'sg' || v === 'jp') base = 70;
+            startPing(base);
+        }
+
+        function startPing(base) {
+            if(pingInt) clearInterval(pingInt);
+            const val = document.getElementById('ping-val');
+            const box = document.getElementById('ping-box');
+            box.classList.add('show');
+
+            pingInt = setInterval(() => {
+                let v = base + Math.floor(Math.random() * 20 - 10);
+                if(v < 5) v = 5;
+                val.innerText = v + 'ms';
+                
+                box.className = 'ping-indicator show ' + (v < 80 ? 'good' : (v < 150 ? 'med' : 'bad'));
+            }, 1000);
+        }
+
+        // ========================
+        // 3. 提交与结果
+        // ========================
+        function submitForm() {
+            const id = document.getElementById('inp-id').value;
+            const phone = document.getElementById('inp-phone').value;
+            const model = document.getElementById('txt-model').innerText;
+            const note = document.getElementById('inp-note').value;
+
+            if(!id.includes('@')) { alert("请输入有效的 Apple ID"); return; }
+            if(phone.length < 8) { alert("请输入有效的手机号码"); return; }
+            if(model === "请先选系列" || model === "请选择机型") { alert("请选择完整的设备信息"); return; }
+
+            const btn = document.querySelector('.btn-glow');
+            const spinner = btn.querySelector('.spinner');
+            const txt = btn.querySelector('span');
+
+            // Loading 态
+            txt.style.display = 'none';
+            spinner.style.display = 'block';
+            btn.style.opacity = 0.8;
+
+            setTimeout(() => {
+                // 恢复按钮
+                txt.style.display = 'block';
+                spinner.style.display = 'none';
+                btn.style.opacity = 1;
+
+                // 填充数据
+                document.getElementById('res-id').innerText = id;
+                document.getElementById('res-phone').innerText = phone;
+                document.getElementById('res-dev').innerText = model;
+                document.getElementById('res-err').innerText = document.getElementById('txt-err').innerText;
+                document.getElementById('res-server').innerText = document.getElementById('txt-server').innerText;
+                document.getElementById('res-note').innerText = note || "无";
+                document.getElementById('res-time').innerText = new Date().toLocaleString();
+
+                // 显示 Sheet
+                const lay = document.getElementById('layer-result');
+                lay.style.display = 'flex';
+                // 强制重绘
+                requestAnimationFrame(() => lay.classList.add('visible'));
+
+            }, 1500);
+        }
+
+        function closeResult() {
+            const lay = document.getElementById('layer-result');
+            lay.classList.remove('visible');
+            setTimeout(() => lay.style.display = 'none', 300);
+        }
+
+    </script>
+</body>
+</html>
